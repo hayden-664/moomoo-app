@@ -66,6 +66,9 @@ export default function PnlSummary({
       ? ` · ${pnl.open.flat_count} sold out, still listed by the broker`
       : "")
 
+  // Absent on an older sidecar; treat that as available.
+  const historyOk = pnl.deal_history?.available !== false
+
   const fx = converted.map((c) => fxLabel(c, base, rates[c])).join(" · ")
 
   return (
@@ -79,13 +82,27 @@ export default function PnlSummary({
         </div>
       )}
 
+      {/* Without deal history every closed round-trip drops out of realized
+          and net at once. Those figures are incomplete, not small — a quiet
+          fallback here once read as realized collapsing to a few hundred. */}
+      {!historyOk && (
+        <div
+          className="rounded-lg border border-neg/40 bg-neg/10 px-4 py-2 text-sm text-neg"
+          title={pnl.deal_history.error ?? undefined}
+        >
+          Deal history couldn&apos;t be loaded from moomoo, so closed trades
+          are missing — realized and net P&amp;L are incomplete. Retrying
+          shortly.
+        </div>
+      )}
+
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Stat
           label="Net P&L"
           value={pnl.net}
           currency={base}
           emphasis
-          note={positionNote}
+          note={historyOk ? positionNote : "Incomplete · closed trades missing"}
         />
         <Stat label="Today" value={pnl.open.today} currency={base} />
         <Stat
@@ -98,7 +115,11 @@ export default function PnlSummary({
           label="Realized"
           value={pnl.total_realized}
           currency={base}
-          note={`Approximate${converted.length ? " · today's FX" : ""}`}
+          note={
+            historyOk
+              ? `Approximate${converted.length ? " · today's FX" : ""}`
+              : "Held positions only · closed trades missing"
+          }
         />
       </div>
 

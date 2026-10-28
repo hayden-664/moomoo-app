@@ -105,18 +105,21 @@ def _snapshot() -> dict:
     """Current net P&L, or raise if the broker side is unavailable."""
     positions = client.positions()
     today = dt.date.today()
-    # Same lookback as the /pnl route so both share one deal-history cache entry.
+    # Same lookback as the /pnl route so both share the deal-history chunks.
     start = (today - dt.timedelta(days=PNL_LOOKBACK_DAYS)).isoformat()
     try:
         deals = client.deal_history(start, today.isoformat())
-    except MoomooError:
+        history = {"available": True, "error": None}
+    except MoomooError as exc:
         deals = []
+        history = {"available": False, "error": str(exc)}
     try:
         rates = client.fx_rates(CURRENCY, currencies_in(positions + deals, CURRENCY))
     except MoomooError:
         rates = {}  # foreign figures stay out of the totals rather than being guessed
     summary = net_pnl(positions, deals, since=start, base=CURRENCY, rates=rates)
     summary["window"] = {"start": start, "end": today.isoformat(), "days": PNL_LOOKBACK_DAYS}
+    summary["deal_history"] = history
     return summary
 
 
@@ -136,6 +139,12 @@ async def _maybe_send_move(last_net: float | None) -> float | None:
     if threshold <= 0:
         return last_net
     summary = await asyncio.to_thread(_snapshot)
+    # Without deal history, net loses every closed round-trip at once. That
+    # drop is the fetch failing, not the account moving -- never alert on it,
+    # and keep comparing against the last net that had history behind it.
+    if not summary["deal_history"]["available"]:
+        log.warning("move check skipped: deal history unavailable: %s", summary["deal_history"]["error"])
+        return last_net
     net = summary["net"]
     if last_net is None:
         return net

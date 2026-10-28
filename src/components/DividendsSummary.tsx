@@ -51,6 +51,11 @@ export default function DividendsSummary({
             {unconverted.join(", ")} excluded — no rate
           </span>
         )}
+        {d.deal_history?.available === false && (
+          <span className="text-xs text-neg">
+            Incomplete — deal history unavailable
+          </span>
+        )}
       </div>
 
       <details className="mt-2 text-xs text-muted">

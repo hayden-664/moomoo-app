@@ -103,6 +103,16 @@ export type Conversion = {
   note: string
 }
 
+/**
+ * Whether deal history could be read. When it could not (usually moomoo's
+ * 10-per-30s rate limit), every figure derived from deals is missing rather
+ * than zero — realized shows only the broker's figure for positions still held.
+ */
+export type DealHistoryStatus = {
+  available: boolean
+  error: string | null
+}
+
 export type Pnl = Omit<CurrencyPnl, "currency"> & {
   /** Reporting currency. The top-level figures are everything converted into it. */
   base: string
@@ -123,6 +133,7 @@ export type Pnl = Omit<CurrencyPnl, "currency"> & {
   }
   /** Open positions the broker reported, including any left unconverted. */
   total_position_count: number
+  deal_history: DealHistoryStatus
 }
 
 /** One currency's balances, exactly as the broker holds them — unconverted. */
@@ -261,6 +272,7 @@ export type Dividends = {
   unreconciled: string[]
   /** code -> why its history could not be read (MY entitlement, rate limit). */
   unavailable: Record<string, string>
+  deal_history: DealHistoryStatus
   conversion: {
     base: string
     rates: Record<string, number>

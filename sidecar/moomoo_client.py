@@ -116,7 +116,10 @@ class MoomooClient:
         self._lock = threading.Lock()
         self._quote: mm.OpenQuoteContext | None = None
         self._trade: mm.OpenSecTradeContext | None = None
-        self._history_cache: dict[tuple, tuple[float, list[dict]]] = {}
+        # chunk start -> (fetched at, chunk end as queried, rows)
+        self._history_cache: dict[dt.date, tuple[float, dt.date, list[dict]]] = {}
+        self._history_lock = threading.Lock()
+        self._history_backoff_until = 0.0
         self._read_cache: dict[str, tuple[float, Any]] = {}
         self._fx_cache: dict[tuple, tuple[float, dict[str, float]]] = {}
 
@@ -307,62 +310,104 @@ class MoomooClient:
             "position_list_query",
         )
 
-    # Deal history is rate-limited to 10 calls per 30s and only changes when a
-    # trade fills, so it is cached rather than re-fetched on every dashboard
-    # poll. On failure the last good value is served instead of an empty list,
-    # so a transient rate-limit cannot silently zero out closed P&L.
+    # Deal history is rate-limited to 10 calls per 30s, and the P&L lookback
+    # needs six of them (five years in 360-day chunks). Caching the whole
+    # window as one entry meant every refresh -- and every sidecar restart --
+    # spent all six at once; with /pnl and /dividends both asking, that trips
+    # the limit, and a failure with nothing cached yet used to reach /pnl as an
+    # empty history: closed P&L silently gone, realized showing only the
+    # broker's figure for positions still held.
+    #
+    # So the window is fetched in chunks aligned to a fixed epoch rather than
+    # to the requested start, and each chunk is cached on its own. A chunk
+    # wholly in the past cannot gain new fills, so it is kept for a day; only
+    # the chunk containing today is refreshed on the short TTL. A steady-state
+    # refresh is one call instead of six.
     _HISTORY_TTL = 300.0
+    _PAST_HISTORY_TTL = 86_400.0
+    # After any failure, stop calling for this long. Retrying on every poll is
+    # what kept the 10-per-30s budget exhausted once it had been tripped.
+    _HISTORY_BACKOFF = 30.0
+    # A chunk only counts as past once it ended this many days ago: create_time
+    # is market-local, so a US evening fill is still dated "yesterday" here.
+    _PAST_MARGIN_DAYS = 2
 
-    def _cached_history(self, key: tuple, fetch) -> list[dict]:
-        now = time.monotonic()
-        hit = self._history_cache.get(key)
-        if hit and now - hit[0] < self._HISTORY_TTL:
-            return hit[1]
-        try:
-            rows = fetch()
-        except MoomooError:
-            if hit:
-                log.warning("deal history fetch failed; serving cached result")
-                return hit[1]
-            raise
-        self._history_cache[key] = (now, rows)
-        return rows
-
-    # The API rejects any window wider than 360 days, so longer lookbacks are
-    # split into chunks and concatenated rather than failing outright.
+    # The API rejects any window wider than 360 days. Chunks span
+    # [anchor, anchor + 359] inclusive.
     _MAX_WINDOW_DAYS = 359
+    _CHUNK_EPOCH = dt.date(2000, 1, 1)
 
     def deal_history(self, start: str, end: str) -> list[dict]:
-        return self._cached_history((start, end), lambda: self._deal_history(start, end))
-
-    def _deal_history(self, start: str, end: str) -> list[dict]:
         start_d = dt.date.fromisoformat(start)
         end_d = dt.date.fromisoformat(end)
+        today = dt.date.today()
+        span = self._MAX_WINDOW_DAYS + 1
+        anchor = self._CHUNK_EPOCH + dt.timedelta(
+            days=(start_d - self._CHUNK_EPOCH).days // span * span
+        )
         out: list[dict] = []
         seen: set = set()
-        cursor = start_d
-        while cursor <= end_d:
-            chunk_end = min(cursor + dt.timedelta(days=self._MAX_WINDOW_DAYS), end_d)
+        # One fetch at a time: /pnl and /dividends ask concurrently, and the
+        # second should find the first's result in the cache, not spend a
+        # second set of calls on the same chunks.
+        with self._history_lock:
+            while anchor <= end_d:
+                chunk_end = anchor + dt.timedelta(days=self._MAX_WINDOW_DAYS)
+                past = chunk_end < today - dt.timedelta(days=self._PAST_MARGIN_DAYS)
+                rows = self._history_chunk(
+                    anchor,
+                    chunk_end if past else min(chunk_end, today),
+                    self._PAST_HISTORY_TTL if past else self._HISTORY_TTL,
+                )
+                # Chunks are fetched whole and cut to the requested window
+                # here. Boundaries are inclusive on both ends, so a deal can
+                # still arrive twice; dedupe on deal_id before the P&L maths.
+                for r in rows:
+                    day = str(r.get("create_time") or "")[:10]
+                    if day and not (start <= day <= end):
+                        continue
+                    key = r.get("deal_id") or (
+                        r.get("code"), r.get("create_time"), r.get("qty"), r.get("price")
+                    )
+                    if key not in seen:
+                        seen.add(key)
+                        out.append(r)
+                anchor = chunk_end + dt.timedelta(days=1)
+        return out
+
+    def _history_chunk(self, start: dt.date, end: dt.date, ttl: float) -> list[dict]:
+        now = time.monotonic()
+        hit = self._history_cache.get(start)
+        # The live chunk's end moves with the date; a hit for an older end is
+        # still a good fallback, just not fresh.
+        fresh = hit and hit[1] == end and now - hit[0] < ttl
+        if fresh:
+            return hit[2]
+        if now < self._history_backoff_until:
+            if hit:
+                return hit[2]
+            raise MoomooError(
+                f"history_deal_list_query({start}..{end}) skipped: backing off "
+                f"{self._history_backoff_until - now:.0f}s after a failed call"
+            )
+        try:
             rows = self._unwrap(
                 self.trade.history_deal_list_query(
-                    start=cursor.isoformat(),
-                    end=chunk_end.isoformat(),
+                    start=start.isoformat(),
+                    end=end.isoformat(),
                     trd_env=TRD_ENV,
                     **_acc_kwargs(),
                 ),
-                f"history_deal_list_query({cursor}..{chunk_end})",
+                f"history_deal_list_query({start}..{end})",
             )
-            # Chunk boundaries are inclusive on both ends, so a deal can be
-            # returned twice; dedupe on deal_id before it reaches the P&L maths.
-            for r in rows:
-                key = r.get("deal_id") or (
-                    r.get("code"), r.get("create_time"), r.get("qty"), r.get("price")
-                )
-                if key not in seen:
-                    seen.add(key)
-                    out.append(r)
-            cursor = chunk_end + dt.timedelta(days=1)
-        return out
+        except MoomooError:
+            self._history_backoff_until = now + self._HISTORY_BACKOFF
+            if hit:
+                log.warning("deal history %s..%s failed; serving cached result", start, end)
+                return hit[2]
+            raise
+        self._history_cache[start] = (now, end, rows)
+        return rows
 
     def option_chain(self, code: str, start: str, end: str, **kwargs) -> list[dict]:
         return self._unwrap(

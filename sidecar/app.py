@@ -210,6 +210,22 @@ def _fx_rates(rows: list[dict]) -> tuple[dict[str, float], str]:
     return merged, live_src if not implied else f"{live_src}; {implied_src} where unavailable"
 
 
+def _deal_history_or_empty(start: str, end: str) -> tuple[list[dict], dict]:
+    """Deal history, or an empty list plus a flag saying it is missing.
+
+    History can fail independently of positions (rate limit, permissions), so
+    callers degrade to what positions alone can tell them rather than failing
+    the whole response. But every realized figure derived from deals is then
+    absent, not zero -- the flag is what lets the UI and the MCP tools say so
+    instead of presenting the broker's held-position figure as all of it.
+    """
+    try:
+        return client.deal_history(start, end), {"available": True, "error": None}
+    except MoomooError as exc:
+        log.warning("deal history unavailable: %s", exc)
+        return [], {"available": False, "error": str(exc)}
+
+
 @app.get("/pnl")
 def pnl(days: int = Query(PNL_LOOKBACK_DAYS, ge=1, le=PNL_LOOKBACK_DAYS)) -> dict:
     """Net P&L across open positions and (derived) realized trades.
@@ -221,13 +237,7 @@ def pnl(days: int = Query(PNL_LOOKBACK_DAYS, ge=1, le=PNL_LOOKBACK_DAYS)) -> dic
     start, end = _default_window(days)
     full_start, _ = _default_window(PNL_LOOKBACK_DAYS)
     positions = client.positions()
-    try:
-        deals = client.deal_history(full_start, end)
-    except MoomooError as exc:
-        # History can fail independently (permissions, window too wide). Degrade
-        # to open-position P&L rather than losing the whole response.
-        log.warning("deal history unavailable: %s", exc)
-        deals = []
+    deals, history = _deal_history_or_empty(full_start, end)
     rates, rate_source = _fx_rates(positions + deals)
     summary = net_pnl(
         positions, deals, since=start, base=CURRENCY, rates=rates, rate_source=rate_source
@@ -240,6 +250,7 @@ def pnl(days: int = Query(PNL_LOOKBACK_DAYS, ge=1, le=PNL_LOOKBACK_DAYS)) -> dic
         "deals": len(in_window),
         "matched_from": full_start,
     }
+    summary["deal_history"] = history
     # position_count on the promoted top level counts the base currency only,
     # matching the net beside it; the whole-account count is separate.
     summary["total_position_count"] = len(positions)
@@ -257,15 +268,13 @@ def dividends_received(days: int = Query(365, ge=1, le=PNL_LOOKBACK_DAYS)) -> di
     start, end = _default_window(days)
     full_start, _ = _default_window(PNL_LOOKBACK_DAYS)
     positions = client.positions()
-    try:
-        deals = client.deal_history(full_start, end)
-    except MoomooError as exc:
-        log.warning("deal history unavailable: %s", exc)
-        deals = []
+    deals, history = _deal_history_or_empty(full_start, end)
     rates, rate_source = _fx_rates(positions + deals)
-    return dividends.estimate(
+    result = dividends.estimate(
         positions, deals, since=start, base=CURRENCY, rates=rates, rate_source=rate_source
     )
+    result["deal_history"] = history
+    return result
 
 
 @app.get("/history")

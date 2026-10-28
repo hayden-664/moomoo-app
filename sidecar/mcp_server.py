@@ -116,7 +116,12 @@ async def positions() -> list | dict:
         "realized figures use today's rate rather than the trade-date rate, so "
         "describe converted totals accordingly. Anything in "
         "`conversion.unconverted` is EXCLUDED from the totals; say so if it is "
-        "non-empty."
+        "non-empty.\n\n"
+        "If `deal_history.available` is false, deal history could not be read "
+        "(usually moomoo's rate limit): every closed round-trip is missing, "
+        "`total_realized` is only the broker's figure for positions still held, "
+        "and `net` is understated. Say so and do not report those figures as the "
+        "account's realized P&L; retry after about 30 seconds."
     )
 )
 async def pnl(days: int = 365) -> dict:
@@ -141,7 +146,9 @@ async def pnl(days: int = 365) -> dict:
         "not be read (Bursa codes need the MY quote entitlement; others may be "
         "waiting on the rate limit), `unreconciled` names holdings the deal "
         "history cannot fully explain, and `conversion.unconverted` names "
-        "currencies left out of the totals. Mention any that are non-empty."
+        "currencies left out of the totals. Mention any that are non-empty. "
+        "If `deal_history.available` is false, holdings could not be "
+        "reconstructed and the estimate is incomplete; say so."
     )
 )
 async def dividends(days: int = 365) -> dict:

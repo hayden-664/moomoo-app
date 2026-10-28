@@ -226,6 +226,12 @@ def format_pnl(summary: dict, account: dict | None = None) -> str:
         rate = rates.get(ccy)
         if rate:
             lines.append(f"<i>{ccy} converted at 1 {base} = {1 / rate:,.4f} {ccy}</i>")
+    history = summary.get("deal_history") or {}
+    if history and not history.get("available", True):
+        lines.append(
+            "\u26a0\ufe0f <i>Deal history unavailable \u2014 realized and net exclude "
+            "closed trades until it loads</i>"
+        )
     if conv.get("unconverted"):
         lines.append(
             f"\u26a0\ufe0f <i>{', '.join(conv['unconverted'])} excluded \u2014 no rate available</i>"
