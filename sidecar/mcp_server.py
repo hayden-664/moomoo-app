@@ -89,7 +89,12 @@ async def permissions() -> dict:
         "Account balances: total assets, cash, market value, buying power, margin. "
         "total_assets/cash/market_val/power are converted into the reporting "
         "currency by the broker; `currency_split` carries the untouched "
-        "per-currency balances and the FX rate that conversion implies."
+        "per-currency balances and the FX rate that conversion implies. "
+        "`margin` holds the broker's margin figures (initial, maintenance, "
+        "margin-call, risk level, borrowed cash, buying power); `margin.derived` "
+        "holds ratios this app computes from them (excess liquidity, cushion, "
+        "leverage) -- describe those as derived, not broker-reported. Report "
+        "margin state as fact; do not advise on it."
     )
 )
 async def account() -> dict:

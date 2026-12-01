@@ -20,6 +20,7 @@ from fastapi.responses import JSONResponse
 import dividends
 import indicators
 import klines
+from margin import margin_summary
 import research
 import scheduler
 import telegram
@@ -159,7 +160,11 @@ def account() -> dict:
     and the FX rate implied by it are attached so the UI can show both.
     """
     acct = client.account_info()
-    return {**acct, "currency_split": account_breakdown(acct, base=CURRENCY)}
+    return {
+        **acct,
+        "currency_split": account_breakdown(acct, base=CURRENCY),
+        "margin": margin_summary(acct),
+    }
 
 
 @app.get("/positions")
