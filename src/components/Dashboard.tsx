@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react"
 import { api } from "@/lib/api"
 import type { Account, Dividends, Health, Pnl, Position } from "@/lib/types"
 import DividendsSummary from "./DividendsSummary"
+import MarginSummary from "./MarginSummary"
 import { fmt } from "./Money"
 import PnlSummary from "./PnlSummary"
 import PositionChart from "./PositionChart"
@@ -133,9 +134,13 @@ export default function Dashboard() {
           setReviewInFlight(false)
         }, REVIEW_RUN_MS)
       } else if (r.detail?.includes("already running")) {
-        setActionError("Daily review: still sending the last one — try again in a minute or two")
+        setActionError(
+          "Daily review: still sending the last one — try again in a minute or two",
+        )
       } else {
-        setActionError(`Daily review: ${r.detail ?? r.reason ?? "failed to start"}`)
+        setActionError(
+          `Daily review: ${r.detail ?? r.reason ?? "failed to start"}`,
+        )
       }
     } finally {
       setSendingReview(false)
@@ -207,9 +212,15 @@ export default function Dashboard() {
             }
             className="rounded-md border border-border bg-surface px-3 py-1.5 text-sm hover:border-accent disabled:cursor-not-allowed disabled:opacity-40"
           >
-            {sendingReview ? "Starting…" : reviewInFlight ? "Sending…" : "Send Daily Review"}
+            {sendingReview
+              ? "Starting…"
+              : reviewInFlight
+                ? "Sending…"
+                : "Send Daily Review"}
           </button>
-          {reviewStatus && <span className="text-xs text-muted">{reviewStatus}</span>}
+          {reviewStatus && (
+            <span className="text-xs text-muted">{reviewStatus}</span>
+          )}
         </div>
       </header>
 
@@ -227,6 +238,13 @@ export default function Dashboard() {
       )}
 
       {pnl && <PnlSummary pnl={pnl} account={account} />}
+
+      {account?.margin && (
+        <MarginSummary
+          margin={account.margin}
+          base={account.currency ?? "USD"}
+        />
+      )}
 
       {dividends && <DividendsSummary dividends={dividends} />}
 

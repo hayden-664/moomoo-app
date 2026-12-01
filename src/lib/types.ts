@@ -170,6 +170,38 @@ export type Account = {
   /** Reporting currency the totals above were converted into. */
   currency: string | null
   currency_split: CurrencySplit
+  margin: Margin
+}
+
+/** Broker-reported margin fields, in the account's reporting currency. */
+export type Margin = {
+  currency: string | null
+  /** moomoo's own risk label: SAFE, WARNING, DANGER, ABSOLUTE_SAFE, OPT_DANGER. */
+  risk_level: string | null
+  risk_status: string | null
+  equity: number | null
+  cash: number | null
+  /** Debt to the broker, or the negative cash balance when that field is absent. */
+  borrowed: number | null
+  initial_margin: number | null
+  maintenance_margin: number | null
+  margin_call_margin: number | null
+  buying_power: number | null
+  short_buying_power: number | null
+  net_cash_power: number | null
+  available_funds: number | null
+  long_mv: number | null
+  short_mv: number | null
+  using_margin: boolean
+  /** Computed by the sidecar from the fields above — not broker-reported. */
+  derived: {
+    excess_liquidity: number | null
+    cushion_pct: number | null
+    initial_margin_pct: number | null
+    maintenance_margin_pct: number | null
+    leverage: number | null
+    gross_exposure: number | null
+  }
 }
 
 export type OptionCandidate = {
